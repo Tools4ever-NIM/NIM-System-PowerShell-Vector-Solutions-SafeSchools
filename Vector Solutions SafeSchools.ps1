@@ -1,4 +1,3 @@
-# version: 1.2.1
 #
 # Vector Solutions SafeSchools.ps1 - Vector Solution SafeSchools
 #
@@ -8,7 +7,6 @@ $Log_MaskableKeys = @(
     "clientsecret"
 )
 
-$Global:PeopleCacheTime = Get-Date
 $Global:People = [System.Collections.ArrayList]@()
 
 $Properties = @{
@@ -190,7 +188,7 @@ function Idm-SystemInfo {
                 type = 'textbox'
                 label = 'Seconds to wait for retry'
                 description = ''
-                value = 2
+                value = 10
             }
             @{
                 name = 'nr_of_sessions'
@@ -221,6 +219,7 @@ function Idm-SystemInfo {
 }
 
 function Idm-OnUnload {
+	$Global:People = $null
 }
 
 #
@@ -253,6 +252,7 @@ function Idm-CourseInfosRead {
             SystemParams = $system_params             
             Body = ($graphQLBody | ConvertTo-Json)
             Class = $Class
+			ErrorWarnings = $true
         }
         
         $response = Execute-Request @splat
@@ -303,7 +303,7 @@ function Idm-JobsRead {
         }
 
         # Refresh cache if needed
-        if ($Global:People.Count -eq 0 -or ((Get-Date) - $Global:PeopleCacheTime).TotalMinutes -gt 5) {
+        if ($Global:People.Count -eq 0) {
             Idm-PeoplesRead -SystemParams $SystemParams -FunctionParams $FunctionParams | Out-Null
         }
 
@@ -551,7 +551,7 @@ function Idm-JobDeactivate {
             $mappedProperties += " $($column): `"$($escapedValue)`""
         }
 
-        $graphQLBody = @{ "query"= "mutation JobMutation { Job(jobId: `"$($keyValue)`" ) { update ( $($mappedProperties) ) { jobId beginDate endDate title  } } }" }
+        $graphQLBody = @{ "query"= "mutation JobMutation { Job(jobId: `"$($keyValue)`" ) { deactivate { jobId beginDate endDate title  } } }" }
 
         $splat = @{
             SystemParams = $system_params             
@@ -792,7 +792,7 @@ function Idm-PeoplesRead {
             return 
         }
         # Refresh cache if needed
-        if ($script:People.Count -eq 0 -or ((Get-Date) - $script:PeopleCacheTime).TotalMinutes -gt 5) {
+        if ($script:People.Count -eq 0) {
             $Global:People.Clear()
             $properties = Get-ClassProperties -Class $Class -IncludeHidden $true
 
@@ -1353,7 +1353,8 @@ function Execute-Request {
         [hashtable] $SystemParams,
         [string] $Body,
         [string] $Class,
-        [boolean] $Mapping = $false
+        [boolean] $Mapping = $false,
+		[boolean] $ErrorWarnings = $false
     )
     # Get authorization token
     $authToken = Execute-AuthorizationRequest -SystemParams $SystemParams
@@ -1425,15 +1426,25 @@ public class TrustAllCertsPolicy : ICertificatePolicy {
                 $response = Invoke-RestMethod @splat -ErrorAction Stop
 
                 if($response.errors.count -gt 0) {
-                    foreach($item in $response.errors) {
-                        Log error "$($item | ConvertTo-Json)"
-                    }
-                    throw "Query result returned with errors"
+					if($ErrorWarnings) {
+						foreach($item in $response.errors) {
+							Log warning "$($item | ConvertTo-Json)"
+						}
+					} else {
+						foreach($item in $response.errors) {
+							Log error "$($item | ConvertTo-Json)"
+						}
+						throw "Query result returned with errors"
+					}
                 }
 
                 if($response.message.length -gt 0) {
-                    Log error "$($response | ConvertTo-Json)"
-                    throw "Query result returned with errors"
+					if($ErrorWarnings) {
+						Log warning "$($response | ConvertTo-Json)"
+					} else {
+						Log error "$($response | ConvertTo-Json)"
+						throw "Query result returned with errors"
+					}
                 }
                 break
             }
